@@ -2989,6 +2989,8 @@
             try {
                 localStorage.removeItem('cfdata-config');
                 localStorage.removeItem('cfdata-autoload');
+                sessionStorage.removeItem('cfdata-config');
+                sessionStorage.removeItem('cfdata-autoload');
             } catch (e) {
                 showNoticeCard('删除配置失败: ' + (e.message || String(e)));
                 return;
@@ -3018,10 +3020,12 @@
             if (!pref || pref === 'off') return;
             try {
                 if (pref === 'localStorage') {
-                    const raw = localStorage.getItem('cfdata-config');
-                    if (raw) {
-                        applyConfigValues(JSON.parse(raw));
+                    let raw = '';
+                    try { raw = localStorage.getItem('cfdata-config') || ''; } catch (e) {}
+                    if (!raw) {
+                        try { raw = sessionStorage.getItem('cfdata-config') || ''; } catch (e) {}
                     }
+                    if (raw) applyConfigValues(JSON.parse(raw));
                 } else if (pref === 'configFile') {
                     wsSend({ type: 'get_config' });
                 }
