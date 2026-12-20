@@ -2513,6 +2513,14 @@
                 syncNSBInputMode();
                 return;
             }
+            if (file.size > 8 * 1024 * 1024) {
+                e.target.value = '';
+                uploadedFileName = '';
+                uploadedFileContent = '';
+                showNoticeCard('非标混合输入文件不能超过 8 MiB');
+                syncNSBInputMode();
+                return;
+            }
             uploadedFileName = file.name || 'upload.txt';
             const reader = new FileReader();
             reader.onload = () => {
@@ -2890,26 +2898,31 @@
         }
 
         function saveConfigToLS() {
-            const config = readFormValues();
+            const serialized = JSON.stringify(readFormValues());
             try {
-                localStorage.setItem('cfdata-config', JSON.stringify(config));
-            } catch (e) {
-                showNoticeCard('保存配置失败: ' + (e.message || String(e)));
+                localStorage.setItem('cfdata-config', serialized);
+                log('当前配置已保存到 localStorage');
                 return;
+            } catch (localError) {
+                try {
+                    sessionStorage.setItem('cfdata-config', serialized);
+                    showNoticeCard('localStorage 保存失败，已自动切换到 sessionStorage（关闭页面后可能失效）');
+                    return;
+                } catch (sessionError) {
+                    showNoticeCard('配置保存失败：localStorage 与 sessionStorage 均不可用');
+                    return;
+                }
             }
-            log('当前配置已保存到 localStorage');
         }
 
         function loadConfigFromLS() {
-            let raw;
-            try {
-                raw = localStorage.getItem('cfdata-config');
-            } catch (e) {
-                showNoticeCard('读取配置失败: ' + (e.message || String(e)));
-                return;
+            let raw = '';
+            try { raw = localStorage.getItem('cfdata-config') || ''; } catch (e) {}
+            if (!raw) {
+                try { raw = sessionStorage.getItem('cfdata-config') || ''; } catch (e) {}
             }
             if (!raw) {
-                showNoticeCard('localStorage 中未找到保存的配置');
+                showNoticeCard('localStorage 和 sessionStorage 中均未找到保存的配置');
                 return;
             }
             try {
@@ -2986,17 +2999,21 @@
         function saveAutoLoadPreference(value) {
             try {
                 localStorage.setItem('cfdata-autoload', value);
-            } catch (e) {
-                showNoticeCard('保存自动加载偏好失败');
+            } catch (localError) {
+                try {
+                    sessionStorage.setItem('cfdata-autoload', value);
+                    showNoticeCard('自动加载偏好已改存到 sessionStorage');
+                } catch (sessionError) {
+                    showNoticeCard('自动加载偏好保存失败：本地存储不可用');
+                }
             }
         }
 
         function autoLoadConfig() {
-            let pref;
-            try {
-                pref = localStorage.getItem('cfdata-autoload');
-            } catch (e) {
-                return;
+            let pref = '';
+            try { pref = localStorage.getItem('cfdata-autoload') || ''; } catch (e) {}
+            if (!pref) {
+                try { pref = sessionStorage.getItem('cfdata-autoload') || ''; } catch (e) {}
             }
             if (!pref || pref === 'off') return;
             try {
@@ -5022,6 +5039,10 @@
             const sourceURL = nsbSourceUrlInput ? nsbSourceUrlInput.value.trim() : '';
             const hasFile = !!uploadedFileContent.trim();
             const hasURL = !!sourceURL;
+            if (hasFile && new TextEncoder().encode(uploadedFileContent).byteLength > 8 * 1024 * 1024) {
+                showNoticeCard('非标混合输入内容不能超过 8 MiB');
+                return;
+            }
             if (hasFile === hasURL) {
                 showNoticeCard('请选择本地文件或填写网络 URL（二选一）');
                 return;
