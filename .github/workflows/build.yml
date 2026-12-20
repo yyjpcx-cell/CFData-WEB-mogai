@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - codex/okl-speed-and-input-limit
     paths:
       - "combined_refactor/**"
       - "app/**"
@@ -108,8 +109,6 @@ jobs:
             exit 1
           fi
 
-          # Generate a temporary Android debug key locally on the runner.
-          # No user-provided JKS, repository secret, or Release signing is used.
           keytool -genkeypair -v \
             -keystore "$RUNNER_TEMP/cfdata-debug.keystore" \
             -storepass android \
