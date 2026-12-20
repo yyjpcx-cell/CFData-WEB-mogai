@@ -240,6 +240,10 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				session.sendWSMessage("error", "start_nsb_task 参数解析失败")
 				return
 			}
+			if len([]byte(params.FileContent)) > 8<<20 {
+				session.sendWSMessage("error", "非标混合输入内容不能超过 8 MiB")
+				return
+			}
 			if params.MaxThreads <= 0 {
 				params.MaxThreads = speedTestWorkers
 			}
