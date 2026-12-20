@@ -644,6 +644,10 @@ done:
 }
 
 func runNSBTask(ctx context.Context, session *appSession, fileName, fileContent, outFile string, maxThreads, fallbackPort, speedTest int, speedURL string, enableTLS bool, delay int, resultLimit int, targetDC string, speedMin float64, speedLimit int, compact bool, scanMode string, reallinkHost string) {
+	if len([]byte(fileContent)) > 8<<20 {
+		session.sendWSMessage("error", "非标混合输入内容不能超过 8 MiB")
+		return
+	}
 	session.sendWSMessage("log", fmt.Sprintf("开始非标优选：%s", fileName))
 
 	tmpFile, err := os.CreateTemp(".", "cfdata-nsb-*.txt")
