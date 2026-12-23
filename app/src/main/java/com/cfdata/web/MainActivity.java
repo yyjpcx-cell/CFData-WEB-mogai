@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int MUTED = Color.rgb(151, 165, 188);
     private static final int ACCENT = Color.rgb(72, 143, 255);
     private static final int GREEN = Color.rgb(46, 204, 140);
+    private static final long NODE_TIMEOUT_MS = 10000L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workers = Executors.newFixedThreadPool(8);
     private final List<DnsServer> servers = new ArrayList<>();
@@ -149,29 +150,40 @@ public class MainActivity extends Activity {
     }
 
     private Result testServer(DnsServer server) {
+        final long deadline=System.nanoTime()+NODE_TIMEOUT_MS*1000000L;
         List<Long> times=new ArrayList<>(); int ok=0;
         for(int i=0;i<3;i++) {
-            if(cancelled) break;
+            if(cancelled || remainingMs(deadline)<=0) break;
             long t=System.nanoTime();
-            if(queryDns(server.ip,"example.com")) { times.add((System.nanoTime()-t)/1000000L); ok++; }
+            if(queryDns(server.ip,"example.com",deadline)) { times.add((System.nanoTime()-t)/1000000L); ok++; }
         }
-        if(ok==0) return new Result(server,0,-1,-1, securityChecks(server));
+        String security = remainingMs(deadline)>0 && !cancelled ? securityChecks(server,deadline) : "安全检测：超时跳过";
+        if(ok==0) return new Result(server,0,-1,-1,security);
         Collections.sort(times); long sum=0; for(long t:times) sum+=t;
-        return new Result(server,ok,sum/ok,times.get(times.size()/2), securityChecks(server));
+        return new Result(server,ok,sum/ok,times.get(times.size()/2),security);
+    }
+
+    private long remainingMs(long deadline) {
+        return Math.max(0L,(deadline-System.nanoTime())/1000000L);
+    }
+
+    private int boundedTimeout(long deadline,int capMs) {
+        long left=remainingMs(deadline);
+        return (int)Math.max(1L,Math.min((long)capMs,left));
     }
 
     // 对代表性服务节点执行真实 DoH、DoT 和 DNSSEC 失败域名探测。
     // 结果是当前网络下的连通性/行为探测，不是对整个服务商的安全审计。
-    private String securityChecks(DnsServer server) {
+    private String securityChecks(DnsServer server,long deadline) {
         String provider=server.name;
         if (!(provider.contains("Quad9") || provider.contains("Cloudflare") || provider.contains("AdGuard"))) {
             return "加密协议：未检测（此节点未配置官方端点） · DNSSEC：未检测";
         }
         String host = provider.contains("Quad9") ? "dns.quad9.net" :
                       provider.contains("AdGuard") ? "dns.adguard-dns.com" : "cloudflare-dns.com";
-        String doh = checkDoh(host);
-        String dot = checkDot(host);
-        String dnssec = probeDnssec(server.ip);
+        String doh = remainingMs(deadline)>0 ? checkDoh(host,deadline) : "超时跳过";
+        String dot = remainingMs(deadline)>0 ? checkDot(host,deadline) : "超时跳过";
+        String dnssec = remainingMs(deadline)>0 ? probeDnssec(server.ip,deadline) : "超时跳过";
         return "DoH：" + doh + " · DoT：" + dot + " · DNSSEC：" + dnssec;
     }
 
@@ -179,14 +191,14 @@ public class MainActivity extends Activity {
         return makeQuery(domain);
     }
 
-    private String checkDoh(String host) {
+    private String checkDoh(String host,long deadline) {
         HttpsURLConnection conn=null;
         try {
             byte[] q=buildDnsQuery("example.com");
             URL url=new URL("https://"+host+"/dns-query");
             conn=(HttpsURLConnection)url.openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(2500); conn.setReadTimeout(2500);
+            conn.setConnectTimeout(boundedTimeout(deadline,2500)); conn.setReadTimeout(boundedTimeout(deadline,2500));
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type","application/dns-message");
             conn.setRequestProperty("Accept","application/dns-message");
@@ -203,11 +215,12 @@ public class MainActivity extends Activity {
         finally { if(conn!=null) conn.disconnect(); }
     }
 
-    private String checkDot(String host) {
+    private String checkDot(String host,long deadline) {
         SSLSocket socket=null;
         try {
-            socket=(SSLSocket)((SSLSocketFactory)SSLSocketFactory.getDefault()).createSocket(host,853);
-            socket.setSoTimeout(2500);
+            socket=(SSLSocket)((SSLSocketFactory)SSLSocketFactory.getDefault()).createSocket();
+            socket.connect(new java.net.InetSocketAddress(host,853),boundedTimeout(deadline,2500));
+            socket.setSoTimeout(boundedTimeout(deadline,2500));
             SSLParameters params=socket.getSSLParameters();
             params.setEndpointIdentificationAlgorithm("HTTPS");
             socket.setSSLParameters(params);
@@ -226,12 +239,12 @@ public class MainActivity extends Activity {
         finally { if(socket!=null) try { socket.close(); } catch(Exception ignored) {} }
     }
 
-    private String probeDnssec(String ip) {
+    private String probeDnssec(String ip,long deadline) {
         // RFC 4035 常用 bogus 域名探测：验证型解析器通常应返回 SERVFAIL。
         DatagramSocket socket=null;
         try {
             byte[] q=buildDnsQuery("dnssec-failed.org");
-            socket=new DatagramSocket(); socket.setSoTimeout(2200);
+            socket=new DatagramSocket(); socket.setSoTimeout(boundedTimeout(deadline,2200));
             socket.send(new DatagramPacket(q,q.length,InetAddress.getByName(ip),53));
             byte[] buf=new byte[1500]; DatagramPacket p=new DatagramPacket(buf,buf.length);
             socket.receive(p);
@@ -251,11 +264,13 @@ public class MainActivity extends Activity {
         return out.toByteArray();
     }
 
-    private boolean queryDns(String ip,String domain) {
+    private boolean queryDns(String ip,String domain) { return queryDns(ip,domain,System.nanoTime()+1600L*1000000L); }
+
+    private boolean queryDns(String ip,String domain,long deadline) {
         DatagramSocket socket=null;
         try {
             byte[] query=makeQuery(domain);
-            socket=new DatagramSocket(); socket.setSoTimeout(1600);
+            socket=new DatagramSocket(); socket.setSoTimeout(boundedTimeout(deadline,1600));
             InetAddress address=InetAddress.getByName(ip);
             socket.send(new DatagramPacket(query,query.length,address,53));
             byte[] buf=new byte[1500]; DatagramPacket response=new DatagramPacket(buf,buf.length);
@@ -300,7 +315,7 @@ public class MainActivity extends Activity {
         }
         if(winner==null) best.setText("暂无可用节点");
         else best.setText(winner.server.ip+"  ·  "+winner.average+" ms");
-        status.setText((cancelled?"测速已停止":"测速完成")+" · 成功 "+sorted.stream().filter(r->r.success>0).count()+"/"+servers.size()+" · 排名按成功率及平均耗时");
+        status.setText((cancelled?"测速已停止":"测速完成")+" · 成功 "+sorted.stream().filter(r->r.success>0).count()+"/"+servers.size()+" · 单节点最长 10 秒，超时自动跳过");
     }
 
     private void addResultCard(Result r) {
