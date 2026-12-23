@@ -1,434 +1,234 @@
 package com.cfdata.web;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
-import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.WindowInsetsController;
-import android.view.WindowManager;
-import android.webkit.JavascriptInterface;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
+import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayOutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
-    private static final int PORT = 13335;
-    private static final String BACKEND_LIBRARY = "libcfdata.so";
-    private static final int REQUEST_CREATE_DOCUMENT = 1001;
-    private static final int REQUEST_FILE_CHOOSER = 1002;
+    private static final int BG = Color.rgb(12, 18, 32);
+    private static final int PANEL = Color.rgb(23, 32, 51);
+    private static final int TEXT = Color.rgb(238, 243, 250);
+    private static final int MUTED = Color.rgb(151, 165, 188);
+    private static final int ACCENT = Color.rgb(72, 143, 255);
+    private static final int GREEN = Color.rgb(46, 204, 140);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService workers = Executors.newFixedThreadPool(8);
+    private final List<DnsServer> servers = new ArrayList<>();
+    private final List<Result> results = Collections.synchronizedList(new ArrayList<Result>());
+    private LinearLayout list;
+    private TextView status;
+    private TextView best;
+    private Button startButton;
+    private volatile boolean cancelled = false;
+    private volatile boolean running = false;
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private WebView webView;
-    private FrameLayout rootView;
-    private View loadingView;
-    private TextView loadingTitle;
-    private TextView loadingMessage;
-    private ProgressBar loadingSpinner;
-    private Process backendProcess;
-    private String pendingExportName;
-    private byte[] pendingExportBytes;
-    private ValueCallback<Uri[]> filePathCallback;
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        rootView = new FrameLayout(this);
-        webView = new WebView(this);
-        rootView.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        loadingView = createLoadingView();
-        rootView.addView(loadingView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(rootView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        applySystemBarInsets(rootView);
-        applyStatusBarTheme();
-        configureWebView();
-        startBackend();
+    private static class DnsServer {
+        final String name, ip, region;
+        DnsServer(String name, String ip, String region) { this.name=name; this.ip=ip; this.region=region; }
+    }
+    private static class Result {
+        final DnsServer server;
+        final int success;
+        final long average, median;
+        Result(DnsServer s, int ok, long avg, long med) { server=s; success=ok; average=avg; median=med; }
     }
 
-    private boolean isDarkMode() {
-        int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return nightMode == Configuration.UI_MODE_NIGHT_YES;
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        seedServers();
+        buildUi();
     }
 
-    private void applyStatusBarTheme() {
-        setStatusBarAppearance(isDarkMode());
+    private void seedServers() {
+        add("Cloudflare","1.1.1.1","全球 Anycast"); add("Cloudflare","1.0.0.1","全球 Anycast");
+        add("Google Public DNS","8.8.8.8","全球 Anycast"); add("Google Public DNS","8.8.4.4","全球 Anycast");
+        add("Quad9","9.9.9.9","全球 Anycast"); add("Quad9","149.112.112.112","全球 Anycast");
+        add("OpenDNS","208.67.222.222","全球"); add("OpenDNS","208.67.220.220","全球");
+        add("AdGuard DNS","94.140.14.14","全球"); add("AdGuard DNS","94.140.15.15","全球");
+        add("CleanBrowsing","185.228.168.9","全球"); add("CleanBrowsing","185.228.169.9","全球");
+        add("DNS0","193.110.81.0","欧洲 / 全球"); add("DNS0","185.253.5.0","欧洲 / 全球");
+        add("Mullvad DNS","194.242.2.2","全球"); add("Control D","76.76.2.0","全球");
+        add("Control D","76.76.10.0","全球"); add("Verisign","64.6.64.6","全球");
+        add("Verisign","64.6.65.6","全球"); add("Comodo Secure DNS","8.26.56.26","全球");
+        add("Comodo Secure DNS","8.20.247.20","全球");
+    }
+    private void add(String n,String ip,String r) { servers.add(new DnsServer(n,ip,r)); }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BG);
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
+        LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(18),dp(20),dp(18),dp(28));
+        TextView title = text("全球 DNS 优选",27,TEXT,true); body.addView(title);
+        TextView sub = text("自动测试全球公共 DNS · IPv4",14,MUTED,false); LinearLayout.LayoutParams sp=lp(); sp.topMargin=dp(5); body.addView(sub,sp);
+        LinearLayout summary = panel(); summary.setOrientation(LinearLayout.VERTICAL);
+        TextView label=text("当前最快 DNS",13,MUTED,true); summary.addView(label);
+        best=text("尚未测速",25,TEXT,true); LinearLayout.LayoutParams bp=lp(); bp.topMargin=dp(8); summary.addView(best,bp);
+        TextView hint=text("以真实 DNS A 记录查询耗时排序，不使用 ICMP Ping 代替。",12,MUTED,false);
+        LinearLayout.LayoutParams hp=lp(); hp.topMargin=dp(7); summary.addView(hint,hp);
+        LinearLayout.LayoutParams cp=lp(); cp.topMargin=dp(18); body.addView(summary,cp);
+        LinearLayout actions=new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
+        startButton=button("开始测速",ACCENT); actions.addView(startButton,new LinearLayout.LayoutParams(0,dp(48),1));
+        Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(10); actions.addView(copy,c2);
+        LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
+        status=text("准备就绪 · "+servers.size()+" 个全球 DNS 节点 · 每个节点测试 3 次",13,MUTED,false);
+        LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
+        TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
+        list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams ll=lp(); ll.topMargin=dp(10); body.addView(list,ll);
+        TextView foot=text("提示：不同运营商、Wi-Fi / 移动网络及 DNS 劫持策略会影响结果。测速结果仅代表当前网络。",12,MUTED,false);
+        LinearLayout.LayoutParams fp=lp(); fp.topMargin=dp(18); body.addView(foot,fp);
+        scroll.addView(body); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
+        startButton.setOnClickListener(v -> { if(running){ cancelled=true; status.setText("正在停止…"); } else startTest(); });
+        copy.setOnClickListener(v -> copyBest());
     }
 
-    private void setStatusBarAppearance(boolean dark) {
-        int bgColor = dark ? Color.rgb(15, 23, 42) : Color.rgb(246, 248, 251);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        getWindow().setStatusBarColor(bgColor);
-        getWindow().setNavigationBarColor(bgColor);
-        rootView.setBackgroundColor(bgColor);
-        View decor = getWindow().getDecorView();
-        int flags = decor.getSystemUiVisibility();
-        if (dark) {
-            decor.setSystemUiVisibility(flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        } else {
-            decor.setSystemUiVisibility(flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
-    }
-
-    private View createLoadingView() {
-        boolean dark = isDarkMode();
-        FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(dark ? Color.rgb(15, 23, 42) : Color.rgb(246, 248, 251));
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(28), dp(30), dp(28), dp(28));
-        card.setElevation(dp(8));
-
-        GradientDrawable cardBackground = new GradientDrawable();
-        cardBackground.setColor(dark ? Color.rgb(30, 41, 59) : Color.WHITE);
-        cardBackground.setCornerRadius(dp(22));
-        cardBackground.setStroke(dp(1), dark ? Color.argb(160, 51, 65, 85) : Color.argb(160, 226, 232, 240));
-        card.setBackground(cardBackground);
-
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(getApplicationInfo().icon);
-        logo.setAdjustViewBounds(true);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(64), dp(64));
-        card.addView(logo, logoParams);
-
-        loadingTitle = new TextView(this);
-        loadingTitle.setText("CFData");
-        loadingTitle.setTextColor(dark ? Color.rgb(241, 245, 249) : Color.rgb(31, 41, 55));
-        loadingTitle.setTextSize(24);
-        loadingTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        loadingTitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleParams.topMargin = dp(18);
-        card.addView(loadingTitle, titleParams);
-
-        loadingMessage = new TextView(this);
-        loadingMessage.setText("正在启动本地服务...");
-        loadingMessage.setTextColor(dark ? Color.rgb(148, 163, 184) : Color.rgb(100, 116, 139));
-        loadingMessage.setTextSize(14);
-        loadingMessage.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        messageParams.topMargin = dp(8);
-        card.addView(loadingMessage, messageParams);
-
-        loadingSpinner = new ProgressBar(this);
-        loadingSpinner.setIndeterminate(true);
-        LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(dp(36), dp(36));
-        spinnerParams.topMargin = dp(22);
-        card.addView(loadingSpinner, spinnerParams);
-
-        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(Math.min(dp(320), getResources().getDisplayMetrics().widthPixels - dp(48)), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        overlay.addView(card, cardParams);
-        return overlay;
-    }
-
-    private void applySystemBarInsets(View view) {
-        view.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        view.requestApplyInsets();
-    }
-
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
-    private void configureWebView() {
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        webView.addJavascriptInterface(new AndroidBridge(), "CFDataAndroid");
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                if (uri != null && ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
-                    String host = uri.getHost();
-                    if ("127.0.0.1".equals(host) || "localhost".equals(host)) {
-                        return false;
-                    }
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                    return true;
-                }
-                return false;
-            }
-        });
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (filePathCallback != null) {
-                    filePathCallback.onReceiveValue(null);
-                }
-                filePathCallback = callback;
-                Intent intent = params.createIntent();
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-                        "text/plain",
-                        "text/csv",
-                        "text/comma-separated-values",
-                        "application/csv",
-                        "application/vnd.ms-excel",
-                        "application/octet-stream"
-                });
-                try {
-                    startActivityForResult(intent, REQUEST_FILE_CHOOSER);
-                } catch (ActivityNotFoundException e) {
-                    filePathCallback = null;
-                    Toast.makeText(MainActivity.this, "没有可用的文件选择器", Toast.LENGTH_LONG).show();
-                    return false;
-                }
-                return true;
-            }
-        });
-    }
-
-    private void startBackend() {
-        executor.execute(() -> {
-            try {
-                setLoadingMessage("正在准备本地服务...");
-                File backend = prepareBackendBinary();
-                ProcessBuilder builder = new ProcessBuilder(
-                        backend.getAbsolutePath(),
-                        "-host", "127.0.0.1",
-                        "-port", String.valueOf(PORT)
-                );
-                builder.directory(getFilesDir());
-                builder.redirectErrorStream(true);
-                backendProcess = builder.start();
-                setLoadingMessage("正在连接本地服务...");
-                waitForBackend();
-                mainHandler.post(() -> {
-                    setLoadingMessage("正在加载界面...");
-                    webView.loadUrl("http://127.0.0.1:" + PORT);
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> showStartupError("启动失败", "本地服务启动失败，请重新打开应用\n" + e.getMessage()));
-            }
-        });
-    }
-
-    private void setLoadingMessage(String message) {
-        mainHandler.post(() -> {
-            if (loadingMessage != null) {
-                loadingMessage.setText(message);
-            }
-        });
-    }
-
-    private void hideLoadingView() {
-        View view = loadingView;
-        if (view != null) {
-            view.animate().alpha(0f).setDuration(180).withEndAction(() -> view.setVisibility(View.GONE)).start();
-        }
-    }
-
-    private void showStartupError(String title, String message) {
-        if (loadingView != null) {
-            loadingView.setVisibility(View.VISIBLE);
-            loadingView.setAlpha(1f);
-        }
-        if (loadingTitle != null) {
-            loadingTitle.setText(title);
-            loadingTitle.setTextColor(Color.rgb(185, 28, 28));
-        }
-        if (loadingMessage != null) {
-            loadingMessage.setText(message);
-        }
-        if (loadingSpinner != null) {
-            loadingSpinner.setVisibility(View.GONE);
-        }
-        Toast.makeText(this, title + ": " + message, Toast.LENGTH_LONG).show();
-    }
-
-    private File prepareBackendBinary() throws IOException {
-        File nativeBackend = new File(getApplicationInfo().nativeLibraryDir, BACKEND_LIBRARY);
-        if (nativeBackend.isFile()) {
-            return nativeBackend;
-        }
-        throw new IOException("未找到内置后端: " + nativeBackend.getAbsolutePath());
-    }
-
-    private void waitForBackend() throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 15000;
-        while (System.currentTimeMillis() < deadline) {
-            if (isBackendReady()) {
-                injectExportBridge();
-                return;
-            }
-            Thread.sleep(300);
-        }
-        throw new IllegalStateException("本地服务启动超时");
-    }
-
-    private boolean isBackendReady() {
-        HttpURLConnection connection = null;
-        try {
-            URL url = new URL("http://127.0.0.1:" + PORT + "/favicon.png");
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(500);
-            connection.setReadTimeout(500);
-            return connection.getResponseCode() < 500;
-        } catch (IOException ignored) {
-            return false;
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
-    }
-
-    private void injectExportBridge() {
-        mainHandler.post(() -> webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                String script = "(function(){"
-                        + "if(!window.CFDataAndroid||window.__cfdataAndroidExport)return;"
-                        + "window.__cfdataAndroidExport=true;"
-                        + "var old=window.downloadFile;"
-                        + "window.downloadFile=function(content,nameBase,ext){"
-                        + "var ts=new Date().toISOString().replace(/[-:T]/g,'').split('.')[0];"
-                        + "var name=(nameBase||'cfdata-results')+'_'+ts+'.'+(ext||'txt');"
-                        + "window.CFDataAndroid.saveTextFile(name,String(content||''));"
-                        + "};"
-                        + "})();";
-                view.evaluateJavascript(script, null);
-                hideLoadingView();
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                if (uri != null && ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
-                    String host = uri.getHost();
-                    if ("127.0.0.1".equals(host) || "localhost".equals(host)) {
-                        return false;
-                    }
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                    return true;
-                }
-                return false;
-            }
-        }));
-    }
-
-    public class AndroidBridge {
-        @JavascriptInterface
-        public boolean isDarkMode() {
-            int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            return nightMode == Configuration.UI_MODE_NIGHT_YES;
-        }
-
-        @JavascriptInterface
-        public void setDarkModeStatusBar(boolean dark) {
-            mainHandler.post(() -> setStatusBarAppearance(dark));
-        }
-
-        @JavascriptInterface
-        public void saveTextFile(String fileName, String content) {
-            mainHandler.post(() -> {
-                pendingExportName = sanitizeFileName(fileName);
-                byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
-                byte[] data = content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8);
-                pendingExportBytes = new byte[bom.length + data.length];
-                System.arraycopy(bom, 0, pendingExportBytes, 0, bom.length);
-                System.arraycopy(data, 0, pendingExportBytes, bom.length, data.length);
-                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType(pendingExportName.endsWith(".csv") ? "text/csv" : "text/plain");
-                intent.putExtra(Intent.EXTRA_TITLE, pendingExportName);
-                startActivityForResult(intent, REQUEST_CREATE_DOCUMENT);
+    private void startTest() {
+        cancelled=false; running=true; results.clear(); list.removeAllViews();
+        best.setText("测速中…"); startButton.setText("停止测速");
+        status.setText("正在并发测试 "+servers.size()+" 个节点，请稍候…");
+        AtomicInteger done=new AtomicInteger(0);
+        for(final DnsServer server:servers) workers.execute(() -> {
+            Result r=testServer(server);
+            if(r!=null) results.add(r);
+            int count=done.incrementAndGet();
+            main.post(() -> {
+                status.setText((cancelled?"正在停止 · ":"测速中 · ")+count+"/"+servers.size()+" 个节点已完成");
+                if(count==servers.size()) finishTest();
             });
-        }
+        });
     }
 
-    private String sanitizeFileName(String fileName) {
-        String name = fileName == null ? "cfdata-results.txt" : fileName.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
-        return name.isEmpty() ? "cfdata-results.txt" : name;
+    private Result testServer(DnsServer server) {
+        List<Long> times=new ArrayList<>(); int ok=0;
+        for(int i=0;i<3;i++) {
+            if(cancelled) break;
+            long t=System.nanoTime();
+            if(queryDns(server.ip,"example.com")) { times.add((System.nanoTime()-t)/1000000L); ok++; }
+        }
+        if(ok==0) return new Result(server,0,-1,-1);
+        Collections.sort(times); long sum=0; for(long t:times) sum+=t;
+        return new Result(server,ok,sum/ok,times.get(times.size()/2));
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    private boolean queryDns(String ip,String domain) {
+        DatagramSocket socket=null;
+        try {
+            byte[] query=makeQuery(domain);
+            socket=new DatagramSocket(); socket.setSoTimeout(1600);
+            InetAddress address=InetAddress.getByName(ip);
+            socket.send(new DatagramPacket(query,query.length,address,53));
+            byte[] buf=new byte[1500]; DatagramPacket response=new DatagramPacket(buf,buf.length);
+            socket.receive(response);
+            if(response.getLength()<12) return false;
+            int id=((buf[0]&255)<<8)|(buf[1]&255);
+            int flags=((buf[2]&255)<<8)|(buf[3]&255);
+            int answers=((buf[6]&255)<<8)|(buf[7]&255);
+            int rcode=flags&15;
+            return id==(((query[0]&255)<<8)|(query[1]&255)) && (flags&0x8000)!=0 && rcode==0 && answers>0;
+        } catch(Exception e) { return false; }
+        finally { if(socket!=null) socket.close(); }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_CREATE_DOCUMENT) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null && pendingExportBytes != null) {
-                try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
-                    if (out != null) {
-                        out.write(pendingExportBytes);
-                        Toast.makeText(this, "已保存: " + pendingExportName, Toast.LENGTH_SHORT).show();
-                    }
-                } catch (IOException e) {
-                    Toast.makeText(this, "保存失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                }
-            }
-            pendingExportBytes = null;
-            pendingExportName = null;
-            return;
-        }
-        if (requestCode == REQUEST_FILE_CHOOSER) {
-            if (filePathCallback == null) {
-                return;
-            }
-            Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-            filePathCallback.onReceiveValue(result);
-            filePathCallback = null;
-        }
+    private byte[] makeQuery(String domain) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        int id=(int)(System.nanoTime()&0xffff);
+        out.write((id>>8)&255); out.write(id&255); out.write(1); out.write(0);
+        out.write(0); out.write(1); out.write(0); out.write(0); out.write(0); out.write(0); out.write(0); out.write(0);
+        for(String part:domain.split("\\.")) { byte[] b=part.getBytes("US-ASCII"); out.write(b.length); out.write(b); }
+        out.write(0); out.write(0); out.write(1); out.write(0); out.write(1);
+        byte[] packet=out.toByteArray();
+        packet[0]=(byte)(id>>8); packet[1]=(byte)id;
+        return packet;
     }
 
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-            return;
+    private void finishTest() {
+        if(!running) return;
+        running=false; startButton.setText("重新测速");
+        List<Result> sorted=new ArrayList<>(results);
+        Collections.sort(sorted,(a,b)->{
+            if(a.success==0 && b.success>0)return 1;
+            if(b.success==0 && a.success>0)return -1;
+            if(a.success!=b.success)return b.success-a.success;
+            return Long.compare(a.average,b.average);
+        });
+        list.removeAllViews();
+        Result winner=null;
+        for(Result r:sorted) {
+            addResultCard(r);
+            if(winner==null && r.success>0) winner=r;
         }
-        super.onBackPressed();
+        if(winner==null) best.setText("暂无可用节点");
+        else best.setText(winner.server.ip+"  ·  "+winner.average+" ms");
+        status.setText((cancelled?"测速已停止":"测速完成")+" · 成功 "+sorted.stream().filter(r->r.success>0).count()+"/"+servers.size()+" · 排名按成功率及平均耗时");
     }
 
-    @Override
-    protected void onDestroy() {
-        if (backendProcess != null) {
-            backendProcess.destroy();
-        }
-        executor.shutdownNow();
-        if (webView != null) {
-            webView.destroy();
-        }
-        super.onDestroy();
+    private void addResultCard(Result r) {
+        LinearLayout card=panel(); card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name=text(r.server.name,15,TEXT,true); row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        String metric=r.success==0?"不可用":r.average+" ms";
+        TextView value=text(metric,17,r.success==0?MUTED:GREEN,true); row.addView(value);
+        card.addView(row);
+        TextView detail=text(r.server.ip+"   ·   "+r.server.region,12,MUTED,false); LinearLayout.LayoutParams d=lp(); d.topMargin=dp(7); card.addView(detail,d);
+        String stats=r.success==0?"3 次查询均失败":"成功率 "+r.success+"/3   ·   中位数 "+r.median+" ms";
+        TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);
+        LinearLayout.LayoutParams p=lp(); p.topMargin=dp(8); list.addView(card,p);
+    }
+
+    private void copyBest() {
+        Result winner=null;
+        synchronized(results) { for(Result r:results) if(r.success>0&&(winner==null||r.average<winner.average)) winner=r; }
+        if(winner==null) { Toast.makeText(this,"请先完成测速",Toast.LENGTH_SHORT).show(); return; }
+        ClipboardManager cm=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("Best DNS",winner.server.ip));
+        Toast.makeText(this,"已复制 "+winner.server.ip,Toast.LENGTH_SHORT).show();
+    }
+
+    private LinearLayout panel() {
+        LinearLayout v=new LinearLayout(this); v.setPadding(dp(15),dp(15),dp(15),dp(15));
+        GradientDrawable bg=new GradientDrawable(); bg.setColor(PANEL); bg.setCornerRadius(dp(16)); v.setBackground(bg); return v;
+    }
+    private TextView text(String s,int size,int color,boolean bold) {
+        TextView v=new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(color);
+        if(bold)v.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return v;
+    }
+    private Button button(String label,int color) {
+        Button b=new Button(this); b.setText(label); b.setTextColor(TEXT); b.setTextSize(14);
+        GradientDrawable bg=new GradientDrawable(); bg.setColor(color); bg.setCornerRadius(dp(13)); b.setBackground(bg);
+        b.setAllCaps(false); return b;
+    }
+    private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(-1,-2); }
+    private int dp(int x) { return (int)(x*getResources().getDisplayMetrics().density+0.5f); }
+
+    @Override protected void onDestroy() {
+        cancelled=true; workers.shutdownNow(); super.onDestroy();
     }
 }
