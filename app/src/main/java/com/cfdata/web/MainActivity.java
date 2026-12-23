@@ -23,6 +23,13 @@ import java.io.ByteArrayOutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.URL;
+import java.io.InputStream;
+import java.io.OutputStream;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.SSLParameters;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -57,7 +64,8 @@ public class MainActivity extends Activity {
         final DnsServer server;
         final int success;
         final long average, median;
-        Result(DnsServer s, int ok, long avg, long med) { server=s; success=ok; average=avg; median=med; }
+        final String security;
+        Result(DnsServer s, int ok, long avg, long med, String sec) { server=s; success=ok; average=avg; median=med; security=sec; }
     }
 
     @Override public void onCreate(Bundle state) {
@@ -103,7 +111,7 @@ public class MainActivity extends Activity {
         LinearLayout summary = panel(); summary.setOrientation(LinearLayout.VERTICAL);
         TextView label=text("当前最快 DNS",13,MUTED,true); summary.addView(label);
         best=text("尚未测速",25,TEXT,true); LinearLayout.LayoutParams bp=lp(); bp.topMargin=dp(8); summary.addView(best,bp);
-        TextView hint=text("以真实 DNS A 记录查询耗时排序，不使用 ICMP Ping 代替。",12,MUTED,false);
+        TextView hint=text("检测 UDP 延迟，并探测部分服务的 DoH / DoT / DNSSEC 行为。",12,MUTED,false);
         LinearLayout.LayoutParams hp=lp(); hp.topMargin=dp(7); summary.addView(hint,hp);
         LinearLayout.LayoutParams cp=lp(); cp.topMargin=dp(18); body.addView(summary,cp);
         LinearLayout actions=new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -115,7 +123,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
         TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams ll=lp(); ll.topMargin=dp(10); body.addView(list,ll);
-        TextView foot=text("提示：不同运营商、Wi-Fi / 移动网络及 DNS 劫持策略会影响结果。测速结果仅代表当前网络。",12,MUTED,false);
+        TextView foot=text("安全检测仅对 Quad9、Cloudflare、AdGuard 配置官方端点；DNSSEC 使用 bogus 域名行为探测。结果受网络环境影响，不等同于安全认证。",12,MUTED,false);
         LinearLayout.LayoutParams fp=lp(); fp.topMargin=dp(18); body.addView(foot,fp);
         scroll.addView(body); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
         startButton.setOnClickListener(v -> { if(running){ cancelled=true; status.setText("正在停止…"); } else startTest(); });
@@ -146,9 +154,100 @@ public class MainActivity extends Activity {
             long t=System.nanoTime();
             if(queryDns(server.ip,"example.com")) { times.add((System.nanoTime()-t)/1000000L); ok++; }
         }
-        if(ok==0) return new Result(server,0,-1,-1);
+        if(ok==0) return new Result(server,0,-1,-1, securityChecks(server));
         Collections.sort(times); long sum=0; for(long t:times) sum+=t;
-        return new Result(server,ok,sum/ok,times.get(times.size()/2));
+        return new Result(server,ok,sum/ok,times.get(times.size()/2), securityChecks(server));
+    }
+
+    // 对代表性服务节点执行真实 DoH、DoT 和 DNSSEC 失败域名探测。
+    // 结果是当前网络下的连通性/行为探测，不是对整个服务商的安全审计。
+    private String securityChecks(DnsServer server) {
+        String provider=server.name;
+        if (!(provider.contains("Quad9") || provider.contains("Cloudflare") || provider.contains("AdGuard"))) {
+            return "加密协议：未检测（此节点未配置官方端点） · DNSSEC：未检测";
+        }
+        String host = provider.contains("Quad9") ? "dns.quad9.net" :
+                      provider.contains("AdGuard") ? "dns.adguard-dns.com" : "cloudflare-dns.com";
+        String doh = checkDoh(host);
+        String dot = checkDot(host);
+        String dnssec = probeDnssec(server.ip);
+        return "DoH：" + doh + " · DoT：" + dot + " · DNSSEC：" + dnssec;
+    }
+
+    private byte[] buildDnsQuery(String domain) throws Exception {
+        return makeQuery(domain);
+    }
+
+    private String checkDoh(String host) {
+        HttpsURLConnection conn=null;
+        try {
+            byte[] q=buildDnsQuery("example.com");
+            URL url=new URL("https://"+host+"/dns-query");
+            conn=(HttpsURLConnection)url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(2500); conn.setReadTimeout(2500);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type","application/dns-message");
+            conn.setRequestProperty("Accept","application/dns-message");
+            conn.setFixedLengthStreamingMode(q.length);
+            OutputStream os=conn.getOutputStream(); os.write(q); os.close();
+            int code=conn.getResponseCode();
+            if(code!=200) return "不可用(HTTP "+code+")";
+            InputStream in=conn.getInputStream();
+            byte[] response=readAll(in); in.close();
+            if(response.length<12 || (response[2]&0x80)==0) return "响应异常";
+            int answers=((response[6]&255)<<8)|(response[7]&255);
+            return answers>0 ? "可用" : "无有效答案";
+        } catch(Exception e) { return "不可用"; }
+        finally { if(conn!=null) conn.disconnect(); }
+    }
+
+    private String checkDot(String host) {
+        SSLSocket socket=null;
+        try {
+            socket=(SSLSocket)((SSLSocketFactory)SSLSocketFactory.getDefault()).createSocket(host,853);
+            socket.setSoTimeout(2500);
+            SSLParameters params=socket.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(params);
+            socket.startHandshake();
+            byte[] q=buildDnsQuery("example.com");
+            OutputStream out=socket.getOutputStream();
+            out.write((q.length>>8)&255); out.write(q.length&255); out.write(q); out.flush();
+            InputStream in=socket.getInputStream();
+            int hi=in.read(), lo=in.read();
+            if(hi<0||lo<0) return "无响应";
+            int len=(hi<<8)|lo;
+            byte[] response=new byte[len]; int offset=0;
+            while(offset<len) { int n=in.read(response,offset,len-offset); if(n<0) break; offset+=n; }
+            return offset>=12 && (response[2]&0x80)!=0 ? "可用" : "响应异常";
+        } catch(Exception e) { return "不可用"; }
+        finally { if(socket!=null) try { socket.close(); } catch(Exception ignored) {} }
+    }
+
+    private String probeDnssec(String ip) {
+        // RFC 4035 常用 bogus 域名探测：验证型解析器通常应返回 SERVFAIL。
+        DatagramSocket socket=null;
+        try {
+            byte[] q=buildDnsQuery("dnssec-failed.org");
+            socket=new DatagramSocket(); socket.setSoTimeout(2200);
+            socket.send(new DatagramPacket(q,q.length,InetAddress.getByName(ip),53));
+            byte[] buf=new byte[1500]; DatagramPacket p=new DatagramPacket(buf,buf.length);
+            socket.receive(p);
+            if(p.getLength()<12) return "响应异常";
+            int flags=((buf[2]&255)<<8)|(buf[3]&255);
+            int rcode=flags&15;
+            return rcode==2 ? "疑似验证生效(SERVFAIL)" :
+                   rcode==0 ? "未拦截，需进一步核验" : "结果不确定(RCODE "+rcode+")";
+        } catch(Exception e) { return "无法判定"; }
+        finally { if(socket!=null) socket.close(); }
+    }
+
+    private byte[] readAll(InputStream in) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        byte[] b=new byte[2048]; int n;
+        while((n=in.read(b))!=-1) out.write(b,0,n);
+        return out.toByteArray();
     }
 
     private boolean queryDns(String ip,String domain) {
@@ -212,7 +311,7 @@ public class MainActivity extends Activity {
         card.addView(row);
         TextView detail=text(r.server.ip+"   ·   "+r.server.region,12,MUTED,false); LinearLayout.LayoutParams d=lp(); d.topMargin=dp(7); card.addView(detail,d);
         String stats=r.success==0?"3 次查询均失败":"成功率 "+r.success+"/3   ·   中位数 "+r.median+" ms";
-        TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);
+        TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);\n        TextView secure=text(r.security,11,MUTED,false); LinearLayout.LayoutParams sec=lp(); sec.topMargin=dp(6); card.addView(secure,sec);
         LinearLayout.LayoutParams p=lp(); p.topMargin=dp(8); list.addView(card,p);
     }
 
