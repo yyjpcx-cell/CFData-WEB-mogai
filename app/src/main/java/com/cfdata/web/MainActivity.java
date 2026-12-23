@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -97,7 +98,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cp=lp(); cp.topMargin=dp(18); body.addView(summary,cp);
         LinearLayout actions=new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
         startButton=button("开始测速",ACCENT); actions.addView(startButton,new LinearLayout.LayoutParams(0,dp(48),1));
-        Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(10); actions.addView(copy,c2);
+        Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(8); actions.addView(copy,c2);
+        Button export=button("分享结果",PANEL); LinearLayout.LayoutParams c3=new LinearLayout.LayoutParams(0,dp(48),1); c3.leftMargin=dp(8); actions.addView(export,c3);
         LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
         status=text("准备就绪 · "+servers.size()+" 个全球 DNS 节点 · 每个节点测试 3 次",13,MUTED,false);
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
@@ -108,6 +110,7 @@ public class MainActivity extends Activity {
         scroll.addView(body); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
         startButton.setOnClickListener(v -> { if(running){ cancelled=true; status.setText("正在停止…"); } else startTest(); });
         copy.setOnClickListener(v -> copyBest());
+        export.setOnClickListener(v -> exportResults());
     }
 
     private void startTest() {
@@ -201,6 +204,30 @@ public class MainActivity extends Activity {
         String stats=r.success==0?"3 次查询均失败":"成功率 "+r.success+"/3   ·   中位数 "+r.median+" ms";
         TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);
         LinearLayout.LayoutParams p=lp(); p.topMargin=dp(8); list.addView(card,p);
+    }
+
+    private void exportResults() {
+        List<Result> snapshot=new ArrayList<>(results);
+        if(snapshot.isEmpty()) { Toast.makeText(this,"请先完成测速",Toast.LENGTH_SHORT).show(); return; }
+        Collections.sort(snapshot,(a,b)->{
+            if(a.success==0 && b.success>0)return 1;
+            if(b.success==0 && a.success>0)return -1;
+            if(a.success!=b.success)return b.success-a.success;
+            return Long.compare(a.average,b.average);
+        });
+        StringBuilder csv=new StringBuilder("排名,DNS 服务商,IPv4,成功次数,平均延迟(ms),中位数(ms)\\n");
+        int rank=0;
+        for(Result r:snapshot) {
+            rank++;
+            csv.append(rank).append(",").append(r.server.name).append(",").append(r.server.ip).append(",")
+                .append(r.success).append("/3,").append(r.average<0?"":r.average).append(",")
+                .append(r.median<0?"":r.median).append("\\n");
+        }
+        Intent send=new Intent(Intent.ACTION_SEND);
+        send.setType("text/csv");
+        send.putExtra(Intent.EXTRA_SUBJECT,"全球 DNS 优选测速结果");
+        send.putExtra(Intent.EXTRA_TEXT,csv.toString());
+        startActivity(Intent.createChooser(send,"导出 / 分享 DNS 测速结果"));
     }
 
     private void copyBest() {
