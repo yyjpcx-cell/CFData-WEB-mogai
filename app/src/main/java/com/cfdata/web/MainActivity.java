@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private TextView best;
     private Button startButton;
-    private String selectedCarrier = "全部";
+    private String selectedCarrier = "全球 DNS";
     private List<DnsServer> activeServers = new ArrayList<>();
     private volatile boolean cancelled = false;
     private volatile boolean running = false;
@@ -137,7 +137,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
         TextView filterTitle=text("DNS 分类测速",13,MUTED,true); LinearLayout.LayoutParams ft=lp(); ft.topMargin=dp(16); body.addView(filterTitle,ft);
         LinearLayout filters=new LinearLayout(this); filters.setOrientation(LinearLayout.HORIZONTAL);
-        String[] groups={"全部","湖北联通","湖北电信","湖北移动"};
+        String[] groups={"全球 DNS","湖北联通","湖北电信","湖北移动"};
         for(String group:groups) {
             Button filter=button(group,group.equals(selectedCarrier)?ACCENT:PANEL);
             filter.setTextSize(12);
@@ -147,7 +147,7 @@ public class MainActivity extends Activity {
             filter.setOnClickListener(v -> selectCarrier(group,filters));
         }
         LinearLayout.LayoutParams filtersLp=lp(); filtersLp.topMargin=dp(8); body.addView(filters,filtersLp);
-        status=text("准备就绪 · "+servers.size()+" 个 DNS 节点（含中国大陆）· 每个节点测试 3 次 · 默认按延迟排名",13,MUTED,false);
+        status=text("准备就绪 · 全球 DNS（不含湖北三家运营商）· 每个节点测试 3 次 · 默认按延迟排名",13,MUTED,false);
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
         TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams ll=lp(); ll.topMargin=dp(10); body.addView(list,ll);
@@ -162,7 +162,7 @@ public class MainActivity extends Activity {
     private List<DnsServer> getSelectedServers() {
         List<DnsServer> selected=new ArrayList<>();
         for(DnsServer server:servers) {
-            if("全部".equals(selectedCarrier) || server.region.contains(selectedCarrier)) selected.add(server);
+            if("全球 DNS".equals(selectedCarrier)) { if(!server.region.contains("湖北联通") && !server.region.contains("湖北电信") && !server.region.contains("湖北移动")) selected.add(server); } else if(server.region.contains(selectedCarrier)) selected.add(server);
         }
         return selected;
     }
