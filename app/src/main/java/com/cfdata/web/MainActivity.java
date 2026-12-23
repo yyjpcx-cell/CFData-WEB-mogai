@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -54,6 +55,8 @@ public class MainActivity extends Activity {
     private TextView status;
     private TextView best;
     private Button startButton;
+    private String selectedCarrier = "全部";
+    private List<DnsServer> activeServers = new ArrayList<>();
     private volatile boolean cancelled = false;
     private volatile boolean running = false;
 
@@ -132,6 +135,18 @@ public class MainActivity extends Activity {
         Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(8); actions.addView(copy,c2);
         Button export=button("分享结果",PANEL); LinearLayout.LayoutParams c3=new LinearLayout.LayoutParams(0,dp(48),1); c3.leftMargin=dp(8); actions.addView(export,c3);
         LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
+        TextView filterTitle=text("DNS 分类测速",13,MUTED,true); LinearLayout.LayoutParams ft=lp(); ft.topMargin=dp(16); body.addView(filterTitle,ft);
+        LinearLayout filters=new LinearLayout(this); filters.setOrientation(LinearLayout.HORIZONTAL);
+        String[] groups={"全部","湖北联通","湖北电信","湖北移动"};
+        for(String group:groups) {
+            Button filter=button(group,group.equals(selectedCarrier)?ACCENT:PANEL);
+            filter.setTextSize(12);
+            LinearLayout.LayoutParams fgp=new LinearLayout.LayoutParams(0,dp(42),1);
+            if(filters.getChildCount()>0) fgp.leftMargin=dp(5);
+            filters.addView(filter,fgp);
+            filter.setOnClickListener(v -> selectCarrier(group,filters));
+        }
+        LinearLayout.LayoutParams filtersLp=lp(); filtersLp.topMargin=dp(8); body.addView(filters,filtersLp);
         status=text("准备就绪 · "+servers.size()+" 个 DNS 节点（含中国大陆）· 每个节点测试 3 次 · 默认按延迟排名",13,MUTED,false);
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
         TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
@@ -144,18 +159,51 @@ public class MainActivity extends Activity {
         export.setOnClickListener(v -> exportResults());
     }
 
+    private List<DnsServer> getSelectedServers() {
+        List<DnsServer> selected=new ArrayList<>();
+        for(DnsServer server:servers) {
+            if("全部".equals(selectedCarrier) || server.region.contains(selectedCarrier)) selected.add(server);
+        }
+        return selected;
+    }
+
+    private void selectCarrier(String carrier,LinearLayout filters) {
+        if(running) {
+            Toast.makeText(this,"请先停止当前测速，再切换分类",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        selectedCarrier=carrier;
+        String[] groups={"全部","湖北联通","湖北电信","湖北移动"};
+        for(int i=0;i<filters.getChildCount();i++) {
+            Button b=(Button)filters.getChildAt(i);
+            b.setBackgroundColor(Color.TRANSPARENT);
+            GradientDrawable bg=new GradientDrawable();
+            bg.setColor(groups[i].equals(selectedCarrier)?ACCENT:PANEL);
+            bg.setCornerRadius(dp(13));
+            b.setBackground(bg);
+        }
+        list.removeAllViews();
+        results.clear();
+        best.setText("尚未测速");
+        int count=getSelectedServers().size();
+        status.setText("已选择 "+carrier+" · "+count+" 个 DNS 节点，点击开始测速");
+        startButton.setText("开始测速");
+    }
+
     private void startTest() {
         cancelled=false; running=true; results.clear(); list.removeAllViews();
         best.setText("测速中…"); startButton.setText("停止测速");
-        status.setText("正在并发测试 "+servers.size()+" 个节点，请稍候…");
+        activeServers = getSelectedServers();
+        if(activeServers.isEmpty()) { running=false; startButton.setText("开始测速"); status.setText("当前分类没有 DNS 节点"); return; }
+        status.setText("正在测速 "+selectedCarrier+" · "+activeServers.size()+" 个节点…");
         AtomicInteger done=new AtomicInteger(0);
-        for(final DnsServer server:servers) workers.execute(() -> {
+        for(final DnsServer server:activeServers) workers.execute(() -> {
             Result r=testServer(server);
             if(r!=null) results.add(r);
             int count=done.incrementAndGet();
             main.post(() -> {
-                status.setText((cancelled?"正在停止 · ":"测速中 · ")+count+"/"+servers.size()+" 个节点已完成");
-                if(count==servers.size()) finishTest();
+                status.setText((cancelled?"正在停止 · ":"测速中 · ")+count+"/"+activeServers.size()+" 个节点已完成");
+                if(count==activeServers.size()) finishTest();
             });
         });
     }
@@ -326,7 +374,7 @@ public class MainActivity extends Activity {
         }
         if(winner==null) best.setText("暂无可用节点");
         else best.setText(winner.server.ip+"  ·  "+winner.average+" ms");
-        status.setText((cancelled?"测速已停止":"测速完成")+" · 成功 "+sorted.stream().filter(r->r.success>0).count()+"/"+servers.size()+" · 单节点最长 10 秒，超时自动跳过");
+        status.setText((cancelled?"测速已停止":"测速完成")+" · 成功 "+sorted.stream().filter(r->r.success>0).count()+"/"+activeServers.size()+" · 单节点最长 10 秒，超时自动跳过");
     }
 
     private void addResultCard(Result r) {
@@ -349,7 +397,7 @@ public class MainActivity extends Activity {
         Collections.sort(snapshot,(a,b)->{
             if(a.success==0 && b.success>0)return 1;
             if(b.success==0 && a.success>0)return -1;
-            if(a.success!=b.success)return b.success-a.success;
+            if(a.success==0) return 0;
             return Long.compare(a.average,b.average);
         });
         StringBuilder csv=new StringBuilder("排名,DNS 服务商,IPv4,成功次数,平均延迟(ms),中位数(ms)\\n");
