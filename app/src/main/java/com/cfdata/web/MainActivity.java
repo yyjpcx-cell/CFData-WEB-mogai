@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
             return;
         }
         selectedCarrier=carrier;
-        String[] groups={"全部","湖北联通","湖北电信","湖北移动"};
+        String[] groups={"全球 DNS","湖北联通","湖北电信","湖北移动"};
         for(int i=0;i<filters.getChildCount();i++) {
             Button b=(Button)filters.getChildAt(i);
             b.setBackgroundColor(Color.TRANSPARENT);
