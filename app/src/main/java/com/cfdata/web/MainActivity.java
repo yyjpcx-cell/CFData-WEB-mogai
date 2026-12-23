@@ -70,6 +70,16 @@ public class MainActivity extends Activity {
     }
 
     private void seedServers() {
+        // 中国大陆公共 DNS
+        add("阿里云 DNS","223.5.5.5","中国大陆"); add("阿里云 DNS","223.6.6.6","中国大陆");
+        add("腾讯云 DNSPod","119.29.29.29","中国大陆"); add("腾讯云 DNSPod","182.254.116.116","中国大陆");
+        add("114DNS","114.114.114.114","中国大陆"); add("114DNS","114.114.115.115","中国大陆");
+        add("百度 DNS","180.76.76.76","中国大陆");
+        add("火山引擎 DNS","180.184.1.1","中国大陆"); add("火山引擎 DNS","180.184.2.2","中国大陆");
+        add("CNNIC SDNS","1.2.4.8","中国大陆"); add("CNNIC SDNS","210.2.4.8","中国大陆");
+        add("360 安全 DNS","101.226.4.6","中国大陆"); add("360 安全 DNS","218.30.118.6","中国大陆");
+
+        // 全球公共 DNS
         add("Cloudflare","1.1.1.1","全球 Anycast"); add("Cloudflare","1.0.0.1","全球 Anycast");
         add("Google Public DNS","8.8.8.8","全球 Anycast"); add("Google Public DNS","8.8.4.4","全球 Anycast");
         add("Quad9","9.9.9.9","全球 Anycast"); add("Quad9","149.112.112.112","全球 Anycast");
@@ -89,7 +99,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
         LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(18),dp(20),dp(18),dp(28));
         TextView title = text("全球 DNS 优选",27,TEXT,true); body.addView(title);
-        TextView sub = text("自动测试全球公共 DNS · IPv4",14,MUTED,false); LinearLayout.LayoutParams sp=lp(); sp.topMargin=dp(5); body.addView(sub,sp);
+        TextView sub = text("中国大陆 + 全球公共 DNS · IPv4 自动测速",14,MUTED,false); LinearLayout.LayoutParams sp=lp(); sp.topMargin=dp(5); body.addView(sub,sp);
         LinearLayout summary = panel(); summary.setOrientation(LinearLayout.VERTICAL);
         TextView label=text("当前最快 DNS",13,MUTED,true); summary.addView(label);
         best=text("尚未测速",25,TEXT,true); LinearLayout.LayoutParams bp=lp(); bp.topMargin=dp(8); summary.addView(best,bp);
@@ -101,7 +111,7 @@ public class MainActivity extends Activity {
         Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(8); actions.addView(copy,c2);
         Button export=button("分享结果",PANEL); LinearLayout.LayoutParams c3=new LinearLayout.LayoutParams(0,dp(48),1); c3.leftMargin=dp(8); actions.addView(export,c3);
         LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
-        status=text("准备就绪 · "+servers.size()+" 个全球 DNS 节点 · 每个节点测试 3 次",13,MUTED,false);
+        status=text("准备就绪 · "+servers.size()+" 个 DNS 节点（含中国大陆）· 每个节点测试 3 次",13,MUTED,false);
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
         TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams ll=lp(); ll.topMargin=dp(10); body.addView(list,ll);
