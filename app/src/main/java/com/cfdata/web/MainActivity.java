@@ -90,7 +90,8 @@ public class MainActivity extends Activity {
         // 全球公共 DNS
         add("Cloudflare","1.1.1.1","全球 Anycast"); add("Cloudflare","1.0.0.1","全球 Anycast");
         add("Google Public DNS","8.8.8.8","全球 Anycast"); add("Google Public DNS","8.8.4.4","全球 Anycast");
-        // 安全 DNS：提供恶意域名拦截能力；普通 UDP 测速不代表已验证 DNSSEC 或加密传输\n        add("Quad9（安全过滤）","9.9.9.9","全球 Anycast · 恶意域名拦截"); add("Quad9（安全过滤）","149.112.112.112","全球 Anycast · 恶意域名拦截");
+        // 安全 DNS：提供恶意域名拦截能力；普通 UDP 测速不代表已验证 DNSSEC 或加密传输
+        add("Quad9（安全过滤）","9.9.9.9","全球 Anycast · 恶意域名拦截"); add("Quad9（安全过滤）","149.112.112.112","全球 Anycast · 恶意域名拦截");
         add("OpenDNS","208.67.222.222","全球"); add("OpenDNS","208.67.220.220","全球");
         add("AdGuard DNS（广告过滤）","94.140.14.14","全球 · 广告 / 跟踪器过滤"); add("AdGuard DNS（广告过滤）","94.140.15.15","全球 · 广告 / 跟踪器过滤");
         add("CleanBrowsing","185.228.168.9","全球"); add("CleanBrowsing","185.228.169.9","全球");
@@ -311,7 +312,8 @@ public class MainActivity extends Activity {
         card.addView(row);
         TextView detail=text(r.server.ip+"   ·   "+r.server.region,12,MUTED,false); LinearLayout.LayoutParams d=lp(); d.topMargin=dp(7); card.addView(detail,d);
         String stats=r.success==0?"3 次查询均失败":"成功率 "+r.success+"/3   ·   中位数 "+r.median+" ms";
-        TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);\n        TextView secure=text(r.security,11,MUTED,false); LinearLayout.LayoutParams sec=lp(); sec.topMargin=dp(6); card.addView(secure,sec);
+        TextView line=text(stats,12,MUTED,false); LinearLayout.LayoutParams l=lp(); l.topMargin=dp(5); card.addView(line,l);
+        TextView secure=text(r.security,11,MUTED,false); LinearLayout.LayoutParams sec=lp(); sec.topMargin=dp(6); card.addView(secure,sec);
         LinearLayout.LayoutParams p=lp(); p.topMargin=dp(8); list.addView(card,p);
     }
 
