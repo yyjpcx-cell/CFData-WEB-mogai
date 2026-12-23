@@ -88,6 +88,17 @@ public class MainActivity extends Activity {
         add("CNNIC SDNS","1.2.4.8","中国大陆"); add("CNNIC SDNS","210.2.4.8","中国大陆");
         add("360 安全 DNS","101.226.4.6","中国大陆"); add("360 安全 DNS","218.30.118.6","中国大陆");
 
+        // 湖北省运营商 DNS（候选地址，实际可用性以当前线路测速为准）
+        add("湖北联通 DNS","218.104.111.122","中国大陆 · 湖北联通");
+        add("湖北联通 DNS","218.104.111.114","中国大陆 · 湖北联通");
+        add("湖北联通 DNS","218.106.127.114","中国大陆 · 湖北联通");
+        add("湖北联通 DNS","218.106.127.122","中国大陆 · 湖北联通");
+        add("湖北电信 DNS","202.103.24.68","中国大陆 · 湖北电信");
+        add("湖北电信 DNS","202.103.44.150","中国大陆 · 湖北电信");
+        add("湖北电信 DNS","202.103.0.117","中国大陆 · 湖北电信");
+        add("湖北移动 DNS","211.137.58.20","中国大陆 · 湖北移动");
+        add("湖北移动 DNS","211.137.64.163","中国大陆 · 湖北移动");
+
         // 全球公共 DNS
         add("Cloudflare","1.1.1.1","全球 Anycast"); add("Cloudflare","1.0.0.1","全球 Anycast");
         add("Google Public DNS","8.8.8.8","全球 Anycast"); add("Google Public DNS","8.8.4.4","全球 Anycast");
@@ -121,7 +132,7 @@ public class MainActivity extends Activity {
         Button copy=button("复制最快 DNS",PANEL); LinearLayout.LayoutParams c2=new LinearLayout.LayoutParams(0,dp(48),1); c2.leftMargin=dp(8); actions.addView(copy,c2);
         Button export=button("分享结果",PANEL); LinearLayout.LayoutParams c3=new LinearLayout.LayoutParams(0,dp(48),1); c3.leftMargin=dp(8); actions.addView(export,c3);
         LinearLayout.LayoutParams ap=lp(); ap.topMargin=dp(14); body.addView(actions,ap);
-        status=text("准备就绪 · "+servers.size()+" 个 DNS 节点（含中国大陆）· 每个节点测试 3 次",13,MUTED,false);
+        status=text("准备就绪 · "+servers.size()+" 个 DNS 节点（含中国大陆）· 每个节点测试 3 次 · 默认按延迟排名",13,MUTED,false);
         LinearLayout.LayoutParams st=lp(); st.topMargin=dp(15); body.addView(status,st);
         TextView heading=text("测速结果",18,TEXT,true); LinearLayout.LayoutParams hh=lp(); hh.topMargin=dp(24); body.addView(heading,hh);
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams ll=lp(); ll.topMargin=dp(10); body.addView(list,ll);
@@ -304,7 +315,7 @@ public class MainActivity extends Activity {
         Collections.sort(sorted,(a,b)->{
             if(a.success==0 && b.success>0)return 1;
             if(b.success==0 && a.success>0)return -1;
-            if(a.success!=b.success)return b.success-a.success;
+            if(a.success==0) return 0;
             return Long.compare(a.average,b.average);
         });
         list.removeAllViews();
