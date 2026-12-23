@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
 
     private void seedServers() {
         // 中国大陆公共 DNS
-        add("阿里云 DNS","223.5.5.5","中国大陆"); add("阿里云 DNS","223.6.6.6","中国大陆");
+        add("阿里云 DNS","223.5.5.5","中国大陆 · 公共解析"); add("阿里云 DNS","223.6.6.6","中国大陆 · 公共解析");
         add("腾讯云 DNSPod","119.29.29.29","中国大陆"); add("腾讯云 DNSPod","182.254.116.116","中国大陆");
         add("114DNS","114.114.114.114","中国大陆"); add("114DNS","114.114.115.115","中国大陆");
         add("百度 DNS","180.76.76.76","中国大陆");
@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
         // 全球公共 DNS
         add("Cloudflare","1.1.1.1","全球 Anycast"); add("Cloudflare","1.0.0.1","全球 Anycast");
         add("Google Public DNS","8.8.8.8","全球 Anycast"); add("Google Public DNS","8.8.4.4","全球 Anycast");
-        add("Quad9","9.9.9.9","全球 Anycast"); add("Quad9","149.112.112.112","全球 Anycast");
+        // 安全 DNS：提供恶意域名拦截能力；普通 UDP 测速不代表已验证 DNSSEC 或加密传输\n        add("Quad9（安全过滤）","9.9.9.9","全球 Anycast · 恶意域名拦截"); add("Quad9（安全过滤）","149.112.112.112","全球 Anycast · 恶意域名拦截");
         add("OpenDNS","208.67.222.222","全球"); add("OpenDNS","208.67.220.220","全球");
-        add("AdGuard DNS","94.140.14.14","全球"); add("AdGuard DNS","94.140.15.15","全球");
+        add("AdGuard DNS（广告过滤）","94.140.14.14","全球 · 广告 / 跟踪器过滤"); add("AdGuard DNS（广告过滤）","94.140.15.15","全球 · 广告 / 跟踪器过滤");
         add("CleanBrowsing","185.228.168.9","全球"); add("CleanBrowsing","185.228.169.9","全球");
         add("DNS0","193.110.81.0","欧洲 / 全球"); add("DNS0","185.253.5.0","欧洲 / 全球");
         add("Mullvad DNS","194.242.2.2","全球"); add("Control D","76.76.2.0","全球");
